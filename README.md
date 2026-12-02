@@ -5,77 +5,6 @@ Students submit campus complaints with photos and GPS pins. Admins manage, track
 
 ---
 
-## 🚀 Quick Start (Local Development)
-
-### Prerequisites
-- Node.js ≥ 18
-- MongoDB Atlas account (free tier works)
-- Cloudinary account (free tier works)
-
-### 1. Clone & setup backend
-
-```bash
-cd backend
-npm install
-cp .env.example .env
-# Edit .env with your real credentials (see .env.example for instructions)
-npm run seed    # creates 1 admin + 10 students + 50 sample complaints
-npm run dev     # starts on http://localhost:5000
-```
-
-### 2. Setup frontend
-
-```bash
-cd frontend
-npm install
-# For local dev, no .env needed — Vite proxies /api to localhost:5000
-npm run dev     # starts on http://localhost:5173
-```
-
-### 3. Demo credentials (after seeding)
-
-| Role    | Email                     | Password      |
-|---------|---------------------------|---------------|
-| Admin   | admin@campus.edu          | password123   |
-| Student | student1@campus.edu       | password123   |
-
-> ⚠️ **Change these credentials before any public deployment!**
-
----
-
-## 🌐 Production Deployment
-
-### Backend → Render
-
-1. Create a new **Web Service** on [render.com](https://render.com)
-2. Connect your GitHub repo
-3. Set **Root Directory**: `backend`
-4. Set **Build Command**: `npm install`
-5. Set **Start Command**: `npm start`
-6. Add all environment variables from `.env.example` in the Render dashboard
-7. Set `NODE_ENV=production` and `CLIENT_URL=https://your-vercel-app.vercel.app`
-
-### Frontend → Vercel
-
-1. Import your repo on [vercel.com](https://vercel.com)
-2. Set **Root Directory**: `frontend`
-3. Add environment variable: `VITE_API_URL=https://your-render-backend.onrender.com`
-4. Deploy — the `vercel.json` SPA rewrite is already configured
-
-### Database → MongoDB Atlas
-
-1. Create a free M0 cluster at [cloud.mongodb.com](https://cloud.mongodb.com)
-2. Create a database user
-3. Whitelist `0.0.0.0/0` (or Render's IP) under Network Access
-4. Copy the connection string into `MONGO_URI` in your Render environment variables
-
-### Images → Cloudinary
-
-1. Create a free account at [cloudinary.com](https://cloudinary.com)
-2. Copy Cloud Name, API Key, API Secret to your Render environment variables
-
----
-
 ## 🏗️ Project Structure
 
 ```
@@ -115,30 +44,6 @@ campus-pulse/
 | Images      | Cloudinary (memory → stream upload)         |
 | Security    | Helmet, compression, rate limiting, CORS    |
 | Deployment  | Vercel (FE) + Render (BE) + MongoDB Atlas   |
-
----
-
-## 🔑 Environment Variables Reference
-
-### Backend (`backend/.env`)
-
-| Variable                  | Description                                      |
-|---------------------------|--------------------------------------------------|
-| `PORT`                    | Server port (default: 5000)                      |
-| `NODE_ENV`                | `development` or `production`                    |
-| `MONGO_URI`               | MongoDB Atlas connection string                  |
-| `JWT_SECRET`              | Long random string for signing tokens            |
-| `JWT_EXPIRE`              | Token expiry e.g. `7d`                           |
-| `CLOUDINARY_CLOUD_NAME`   | Cloudinary dashboard → Cloud Name                |
-| `CLOUDINARY_API_KEY`      | Cloudinary dashboard → API Key                   |
-| `CLOUDINARY_API_SECRET`   | Cloudinary dashboard → API Secret                |
-| `CLIENT_URL`              | Comma-separated allowed frontend origins         |
-
-### Frontend (`frontend/.env`)
-
-| Variable        | Description                             |
-|-----------------|-----------------------------------------|
-| `VITE_API_URL`  | Backend URL (e.g. https://api.render.com) — leave empty for local dev |
 
 ---
 

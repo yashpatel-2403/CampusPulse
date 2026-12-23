@@ -2,6 +2,8 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const Complaint = require('../models/Complaint');
+const Notification = require('../models/Notification');
+const { containsPoint, getCampusBoundary } = require('../services/campus');
 
 // ✅ CORRECT LD College of Engineering coordinates
 // Boundary corners from Google Maps:
@@ -42,24 +44,17 @@ const SAMPLE_TITLES = [
   'Water cooler not cold','Table fan broken','Lab tap leaking','Noisy generator',
 ];
 
-// Random point inside the LDCE polygon boundary
-function randomInBounds() {
-  // Boundary: NW(23.035306,72.544258) NE(23.035728,72.548643) SE(23.031532,72.549807) SW(23.031288,72.544277)
-  const minLat = 23.0313, maxLat = 23.0357;
-  const minLng = 72.5443, maxLng = 72.5497;
-  return {
-    lat: parseFloat((minLat + Math.random() * (maxLat - minLat)).toFixed(6)),
-    lng: parseFloat((minLng + Math.random() * (maxLng - minLng)).toFixed(6)),
-  };
-}
-
 async function seed() {
+  if (process.env.NODE_ENV?.trim().toLowerCase() === 'production') {
+    throw new Error('Demo seeding is disabled in production.');
+  }
   await mongoose.connect(process.env.MONGO_URI);
   console.log('✅ Connected to MongoDB');
 
-  await User.deleteMany({});
-  await Complaint.deleteMany({});
-  console.log('🗑️  Cleared existing data');
+  const records = await Promise.all([User.exists({}), Complaint.exists({}), Notification.exists({})]);
+  if (records.some(Boolean)) {
+    throw new Error('Seeding requires an empty development database. Existing data was left untouched.');
+  }
 
   const admin = await User.create({
     name: 'Admin User',
@@ -82,11 +77,11 @@ async function seed() {
   }
   console.log(`✅ ${students.length} students created`);
 
+  const boundary = await getCampusBoundary();
   const complaints = [];
   for (let i = 0; i < 50; i++) {
     const building = CAMPUS_BUILDINGS[i % CAMPUS_BUILDINGS.length];
-    // Add small random offset to building position (still inside campus)
-    const jitter = randomInBounds();
+    // Keep the building even when its demo pin would be outside campus.
     const coords = {
       lat: parseFloat((building.lat + (Math.random() - 0.5) * 0.0008).toFixed(6)),
       lng: parseFloat((building.lng + (Math.random() - 0.5) * 0.0008).toFixed(6)),
@@ -96,7 +91,7 @@ async function seed() {
       description: `Detailed description for complaint ${i + 1}. This issue needs attention in the ${building.name} area at LDCE. It has been affecting students and staff.`,
       category: CATEGORIES[i % CATEGORIES.length],
       building: building.name,
-      coordinates: coords,
+      coordinates: containsPoint(boundary, coords) ? coords : { lat: null, lng: null },
       priority: PRIORITIES[i % PRIORITIES.length],
       status: STATUSES[i % STATUSES.length],
       submittedBy: students[i % students.length]._id,
@@ -106,7 +101,7 @@ async function seed() {
   }
 
   await Complaint.insertMany(complaints);
-  console.log(`✅ 50 complaints seeded inside LDCE boundary`);
+  console.log('✅ 50 complaints seeded');
   console.log('\n🎉 Seed complete!');
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   console.log('Admin:   admin@campus.edu / password123');

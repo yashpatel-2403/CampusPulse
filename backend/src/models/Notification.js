@@ -8,4 +8,8 @@ const notificationSchema = new mongoose.Schema({
   type: { type: String, enum: ['new_complaint', 'status_update', 'priority_update'], default: 'status_update' },
 }, { timestamps: true });
 
+notificationSchema.index({ recipient: 1, createdAt: -1 });
+notificationSchema.index({ recipient: 1, read: 1 });
+notificationSchema.index({ complaintId: 1 });
+
 module.exports = mongoose.model('Notification', notificationSchema);

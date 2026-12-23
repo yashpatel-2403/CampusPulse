@@ -5,6 +5,20 @@ const { getAllowedOrigins } = require('../config/env');
 
 let io;
 
+function disconnectAtExpiry(socket, expiresAt) {
+  if (!Number.isFinite(expiresAt)) return;
+  let timer;
+  function checkExpiry() {
+    const remaining = expiresAt - Date.now();
+    if (remaining <= 0) return socket.disconnect(true);
+    // Node timers have a maximum delay even if the configured JWT lasts longer.
+    timer = setTimeout(checkExpiry, Math.min(remaining, 2147483647));
+    timer.unref();
+  }
+  socket.once('disconnect', () => clearTimeout(timer));
+  checkExpiry();
+}
+
 const initSocket = (server) => {
   io = new Server(server, {
     cors: {
@@ -18,9 +32,10 @@ const initSocket = (server) => {
       const token = socket.handshake.auth.token;
       if (!token) return next(new Error('Authentication error'));
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      const user = await User.findById(decoded.id);
+      const user = await User.findById(decoded.id).select('name role');
       if (!user) return next(new Error('User not found'));
       socket.user = user;
+      socket.data.expiresAt = decoded.exp * 1000;
       next();
     } catch {
       next(new Error('Authentication error'));
@@ -28,6 +43,8 @@ const initSocket = (server) => {
   });
 
   io.on('connection', (socket) => {
+    disconnectAtExpiry(socket, socket.data.expiresAt);
+    if (!socket.connected) return;
     const user = socket.user;
     // Join personal room
     socket.join(`user_${user._id}`);

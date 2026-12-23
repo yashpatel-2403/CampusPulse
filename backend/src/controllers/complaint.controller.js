@@ -1,66 +1,42 @@
 const Complaint = require('../models/Complaint');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
-const { uploadBuffer, destroyImage } = require('../config/cloudinary');
 const { getIO } = require('../sockets/socket');
-const { escapeRegExp, parseCoordinates } = require('../utils/validation');
-const { sendError } = require('../utils/http');
+const { validatePin } = require('../services/campus');
+const { complaintQuery } = require('../services/complaintQuery');
+const { writeWithImage, removeImage, deleteComplaint } = require('../services/complaintFiles');
+const { badRequest, sendError } = require('../utils/http');
 
-const CATEGORIES = ['Electrical','Plumbing','WiFi','Hostel','Cleanliness','Furniture','Security','Classroom','Laboratory','Other'];
+function complaintFields(body, partial = false) {
+  const fields = {};
+  for (const key of ['title', 'description', 'building', 'category']) {
+    const value = body[key];
+    if (partial && value === undefined) continue;
+    if (typeof value !== 'string' || !value.trim()) throw badRequest('Invalid or missing ' + key);
+    fields[key] = value.trim();
+    const { maxlength } = Complaint.schema.path(key).options;
+    if (maxlength && fields[key].length > maxlength) throw badRequest(key + ' exceeds ' + maxlength + ' characters');
+  }
+  if (fields.building === 'Unknown') throw badRequest('A valid building is required');
+  if (fields.category && !Complaint.schema.path('category').enumValues.includes(fields.category)) {
+    throw badRequest('Invalid category');
+  }
+  return fields;
+}
 
-function validateComplaintFields({ title, description, category, building }, partial = false) {
-  if (!partial && (!title?.trim() || !description?.trim() || !category || !building?.trim() || building.trim() === 'Unknown')) {
-    const error = new Error('Title, description, category and building are required');
-    error.status = 400;
-    throw error;
-  }
-  if (title !== undefined && (!title.trim() || title.trim().length > 120)) {
-    const error = new Error('Title must be between 1 and 120 characters');
-    error.status = 400;
-    throw error;
-  }
-  if (description !== undefined && (!description.trim() || description.trim().length > 1000)) {
-    const error = new Error('Description must be between 1 and 1000 characters');
-    error.status = 400;
-    throw error;
-  }
-  if (category !== undefined && !CATEGORIES.includes(category)) {
-    const error = new Error('Invalid category');
-    error.status = 400;
-    throw error;
-  }
-  if (building !== undefined && (!building.trim() || building.trim() === 'Unknown' || building.trim().length > 120)) {
-    const error = new Error('A valid building is required');
-    error.status = 400;
-    throw error;
-  }
+// The authenticated owner is already loaded. Avoid another lookup after the write.
+function withSubmitter(complaint, { _id, name, email, department }) {
+  return { ...complaint.toObject(), submittedBy: { _id, name, email, department } };
 }
 
 exports.createComplaint = async (req, res) => {
-  let uploadedPublicId = '';
   try {
-    const { title, description, category, building, lat, lng } = req.body;
-    validateComplaintFields({ title, description, category, building });
-    const coordinates = parseCoordinates(lat, lng);
-
-    const data = {
-      title: title.trim(),
-      description: description.trim(),
-      category,
-      building: building.trim(),
-      coordinates,
-      submittedBy: req.user._id,
-    };
-
-    if (req.file) {
-      const uploaded = await uploadBuffer(req.file.buffer);
-      uploadedPublicId = uploaded.public_id;
-      data.imageUrl = uploaded.secure_url;
-      data.imagePublicId = uploaded.public_id;
-    }
-
-    const complaint = await Complaint.create(data);
-    await complaint.populate('submittedBy', 'name email department');
+    const fields = complaintFields(req.body);
+    const coordinates = await validatePin(req.body.lat, req.body.lng);
+    const saved = await writeWithImage(req.file, image => Complaint.create({
+      ...fields, coordinates, ...image, submittedBy: req.user._id,
+    }));
+    const complaint = withSubmitter(saved, req.user);
 
     try {
       const admins = await User.find({ role: 'admin' }).select('_id');
@@ -79,38 +55,18 @@ exports.createComplaint = async (req, res) => {
 
     res.status(201).json({ success: true, complaint });
   } catch (err) {
-    if (uploadedPublicId) {
-      try { await destroyImage(uploadedPublicId); } catch (cleanupError) { console.error('Upload cleanup failed:', cleanupError.message); }
-    }
     sendError(res, err);
   }
 };
 
 exports.getMyComplaints = async (req, res) => {
   try {
-    const { status, category, priority, sort = '-createdAt', search } = req.query;
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
-
-    const filter = { submittedBy: req.user._id };
-    if (status) filter.status = status;
-    if (category) filter.category = category;
-    if (priority) filter.priority = priority;
-    if (search?.trim()) {
-      const safeSearch = escapeRegExp(search.trim().slice(0, 100));
-      filter.$or = [
-        { title: { $regex: safeSearch, $options: 'i' } },
-        { description: { $regex: safeSearch, $options: 'i' } },
-      ];
-    }
-
-    const allowedSorts = ['-createdAt', 'createdAt', '-updatedAt', 'updatedAt', '-priority'];
-    const safeSort = allowedSorts.includes(sort) ? sort : '-createdAt';
-
+    const { filter, page, limit, sort } = complaintQuery(req.query);
+    filter.submittedBy = req.user._id;
     const [total, complaints, statusCounts] = await Promise.all([
       Complaint.countDocuments(filter),
       Complaint.find(filter)
-        .sort(safeSort)
+        .sort(sort)
         .skip((page - 1) * limit)
         .limit(limit)
         .populate('submittedBy', 'name department'),
@@ -120,11 +76,12 @@ exports.getMyComplaints = async (req, res) => {
       ]),
     ]);
     const stats = statusCounts.reduce((acc, item) => {
+      acc.total += item.count;
       if (item._id === 'Pending') acc.pending = item.count;
       if (item._id === 'In Progress') acc.inProgress = item.count;
       if (item._id === 'Resolved') acc.resolved = item.count;
       return acc;
-    }, { total: await Complaint.countDocuments({ submittedBy: req.user._id }), pending: 0, inProgress: 0, resolved: 0 });
+    }, { total: 0, pending: 0, inProgress: 0, resolved: 0 });
 
     res.json({ success: true, complaints, total, pages: Math.ceil(total / limit), stats });
   } catch (err) {
@@ -148,71 +105,56 @@ exports.getComplaintById = async (req, res) => {
   }
 };
 
+function checkPending(complaint, userId) {
+  if (!complaint) throw Object.assign(new Error('Complaint not found'), { status: 404 });
+  if (!complaint.submittedBy?.equals(userId)) throw Object.assign(new Error('Not authorized'), { status: 403 });
+  if (complaint.status !== 'Pending') throw badRequest('Only pending complaints can be edited or deleted');
+}
+
 exports.updateComplaint = async (req, res) => {
-  let newUpload = null;
   try {
-    const complaint = await Complaint.findById(req.params.id);
-    if (!complaint) return res.status(404).json({ success: false, message: 'Complaint not found' });
-    if (complaint.submittedBy.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ success: false, message: 'Not authorized' });
-    }
-    if (complaint.status !== 'Pending') {
-      return res.status(400).json({ success: false, message: 'Cannot edit a complaint that is already in progress or resolved' });
-    }
+    const current = await Complaint.findById(req.params.id).select('submittedBy status coordinates imagePublicId');
+    checkPending(current, req.user._id);
 
-    const { title, description, category, building, lat, lng, removeImage } = req.body;
-    validateComplaintFields({ title, description, category, building }, true);
-    const coordinatesProvided = [lat, lng].some((value) => value !== undefined);
-    const coordinates = coordinatesProvided ? parseCoordinates(lat, lng) : null;
-
-    if (req.file) newUpload = await uploadBuffer(req.file.buffer);
-
-    if (title !== undefined) complaint.title = title.trim();
-    if (description !== undefined) complaint.description = description.trim();
-    if (category !== undefined) complaint.category = category;
-    if (building !== undefined) complaint.building = building.trim();
-    if (coordinates) complaint.coordinates = coordinates;
-
-    const oldPublicId = complaint.imagePublicId;
-    if (newUpload) {
-      complaint.imageUrl = newUpload.secure_url;
-      complaint.imagePublicId = newUpload.public_id;
-    } else if (String(removeImage).toLowerCase() === 'true') {
-      complaint.imageUrl = '';
-      complaint.imagePublicId = '';
+    const fields = complaintFields(req.body, true);
+    const { lat, lng } = req.body;
+    if (lat !== undefined || lng !== undefined) {
+      fields.coordinates = await validatePin(lat, lng, current.coordinates);
     }
 
-    await complaint.save();
-    if (oldPublicId && (newUpload || String(removeImage).toLowerCase() === 'true')) {
-      try { await destroyImage(oldPublicId); } catch (cleanupError) { console.error('Old image cleanup failed:', cleanupError.message); }
+    // Recheck ownership and status at write time, including after a slow upload.
+    const filter = { _id: current._id, submittedBy: req.user._id, status: 'Pending' };
+    if (req.body.removeImage !== undefined && !['string', 'boolean'].includes(typeof req.body.removeImage)) {
+      throw badRequest('Invalid removeImage value');
     }
-    await complaint.populate('submittedBy', 'name email department');
-    res.json({ success: true, complaint });
+    const clearImage = !req.file && String(req.body.removeImage).toLowerCase() === 'true';
+    if (req.file || clearImage) {
+      filter.imagePublicId = current.imagePublicId || { $in: ['', null] };
+    }
+    if (clearImage) Object.assign(fields, { imageUrl: '', imagePublicId: '' });
+
+    const saved = await writeWithImage(req.file, image => Complaint.findOneAndUpdate(
+      filter, { $set: { ...fields, ...image } }, { new: true, runValidators: true }
+    ));
+    if (!saved) {
+      return res.status(409).json({ success: false, message: 'Complaint changed. Refresh and try again.' });
+    }
+    if ((req.file || clearImage) && current.imagePublicId !== saved.imagePublicId) {
+      await removeImage(current.imagePublicId);
+    }
+    res.json({ success: true, complaint: withSubmitter(saved, req.user) });
   } catch (err) {
-    if (newUpload?.public_id) {
-      try { await destroyImage(newUpload.public_id); } catch (cleanupError) { console.error('Upload cleanup failed:', cleanupError.message); }
-    }
     sendError(res, err);
   }
 };
 
 exports.deleteComplaint = async (req, res) => {
   try {
-    const complaint = await Complaint.findById(req.params.id);
-    if (!complaint) return res.status(404).json({ success: false, message: 'Complaint not found' });
-    if (complaint.submittedBy.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ success: false, message: 'Not authorized' });
-    }
-    if (complaint.status !== 'Pending') {
-      return res.status(400).json({ success: false, message: 'Only pending complaints can be deleted' });
-    }
-
-    await Promise.all([
-      complaint.deleteOne(),
-      Notification.deleteMany({ complaintId: complaint._id }),
-    ]);
-    if (complaint.imagePublicId) {
-      try { await destroyImage(complaint.imagePublicId); } catch (cleanupError) { console.error('Image cleanup failed:', cleanupError.message); }
+    const deleted = await deleteComplaint({ _id: req.params.id, submittedBy: req.user._id, status: 'Pending' });
+    if (!deleted) {
+      const current = await Complaint.findById(req.params.id).select('submittedBy status');
+      checkPending(current, req.user._id);
+      return res.status(409).json({ success: false, message: 'Complaint changed. Refresh and try again.' });
     }
     res.json({ success: true, message: 'Complaint deleted' });
   } catch (err) {
@@ -222,7 +164,7 @@ exports.deleteComplaint = async (req, res) => {
 
 exports.addComment = async (req, res) => {
   try {
-    const text = req.body.text?.trim();
+    const text = typeof req.body.text === 'string' ? req.body.text.trim() : '';
     if (!text) return res.status(400).json({ success: false, message: 'Comment text is required' });
     if (text.length > 500) return res.status(400).json({ success: false, message: 'Comment cannot exceed 500 characters' });
 

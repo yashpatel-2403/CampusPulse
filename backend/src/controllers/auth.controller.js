@@ -5,14 +5,15 @@ const { sendError } = require('../utils/http');
 const signToken = (id) =>
   jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
 
-// Bug #10 fix: validate all required fields before DB hit
 exports.signup = async (req, res) => {
   try {
     const { name, email, password, department } = req.body;
 
     if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ success: false, message: 'Name is required' });
     if (typeof email !== 'string' || !email.trim()) return res.status(400).json({ success: false, message: 'Email is required' });
-    if (typeof password !== 'string' || password.length < 6 || password.length > 128) return res.status(400).json({ success: false, message: 'Password must be between 6 and 128 characters' });
+    if (typeof password !== 'string' || password.length < 6 || Buffer.byteLength(password, 'utf8') > 72) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters and at most 72 UTF-8 bytes' });
+    }
     if (department !== undefined && typeof department !== 'string') return res.status(400).json({ success: false, message: 'Invalid department' });
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -35,7 +36,7 @@ exports.login = async (req, res) => {
     const { email, password } = req.body;
     if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) return res.status(400).json({ success: false, message: 'Email and password are required' });
 
-    const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
+    const user = await User.findOne({ email: email.trim().toLowerCase() }).select('+password');
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
@@ -50,7 +51,6 @@ exports.getMe = async (req, res) => {
   res.json({ success: true, user: req.user });
 };
 
-// Bug #11 fix: validate profilePhoto URL if provided
 exports.updateProfile = async (req, res) => {
   try {
     const { name, department, profilePhoto } = req.body;
@@ -69,11 +69,9 @@ exports.updateProfile = async (req, res) => {
       }
     }
 
-    const updateData = {
-      name: name.trim(),
-      department: department ? department.trim() : '',
-      profilePhoto: profilePhoto ? profilePhoto.trim() : '',
-    };
+    const updateData = { name: name.trim() };
+    if (department !== undefined) updateData.department = department.trim();
+    if (profilePhoto !== undefined) updateData.profilePhoto = profilePhoto.trim();
 
     const user = await User.findByIdAndUpdate(
       req.user._id,

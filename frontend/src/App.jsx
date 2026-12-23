@@ -1,99 +1,115 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { Toaster } from 'react-hot-toast';
-import { AuthProvider, useAuth } from './context/AuthContext';
-import { SocketProvider } from './context/SocketContext';
-import ErrorBoundary from './components/ErrorBoundary';
-import ConnectionStatus from './components/ConnectionStatus';
+import { lazy, Suspense, useEffect } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Toaster } from 'react-hot-toast'
+import { AuthProvider, useAuth } from './context/AuthContext'
+import ErrorBoundary from './components/ErrorBoundary'
+import LandingPage from './pages/LandingPage'
+import { Load, Failure } from './components/ui'
 
-import LandingPage   from './pages/LandingPage';
-import LoginPage     from './pages/LoginPage';
-import SignupPage    from './pages/SignupPage';
+const Account = lazy(() => import('./pages/LoginPage'))
+const Shell = lazy(() => import('./layouts/Workspace'))
+const Dashboard = lazy(() => import('./pages/student/Dashboard'))
+const Complaints = lazy(() => import('./pages/student/MyComplaints'))
+const NewComplaint = lazy(() => import('./pages/student/NewComplaint'))
+const Detail = lazy(() => import('./pages/student/ComplaintDetail'))
+const Edit = lazy(() => import('./pages/student/EditComplaint'))
+const Profile = lazy(() => import('./pages/student/Profile'))
+const Admin = lazy(() => import('./pages/admin/Dashboard'))
+const Manage = lazy(() => import('./pages/admin/ManageComplaints'))
+const Analytics = lazy(() => import('./pages/admin/Analytics'))
+const Heatmap = lazy(() => import('./pages/admin/Heatmap'))
+const Users = lazy(() => import('./pages/admin/Users'))
+const Boundary = lazy(() => import('./pages/admin/BoundaryEditor'))
 
-import StudentLayout   from './layouts/StudentLayout';
-import StudentDashboard from './pages/student/Dashboard';
-import MyComplaints    from './pages/student/MyComplaints';
-import NewComplaint    from './pages/student/NewComplaint';
-import EditComplaint   from './pages/student/EditComplaint';
-import ComplaintDetail from './pages/student/ComplaintDetail';
-import ProfilePage     from './pages/student/Profile';
-
-import AdminLayout        from './layouts/AdminLayout';
-import AdminDashboard     from './pages/admin/Dashboard';
-import ManageComplaints   from './pages/admin/ManageComplaints';
-import AnalyticsPage      from './pages/admin/Analytics';
-import HeatmapPage        from './pages/admin/Heatmap';
-import UsersPage          from './pages/admin/Users';
-import BoundaryEditorPage from './pages/admin/BoundaryEditor';
-
-function ProtectedRoute({ children, role }) {
-  const { user, loading } = useAuth();
-  if (loading) return (
-    <div className="flex items-center justify-center h-screen bg-[#f8f9fc]">
-      <div className="flex flex-col items-center gap-3">
-        <svg className="w-10 h-10 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
-          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.37 0 0 5.37 0 12h4z"/>
-        </svg>
-        <p className="text-sm text-slate-500 font-medium">Loading…</p>
+const client = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: (attempt, error) => attempt < 1 && (!error.response || error.response.status >= 500),
+      staleTime: 15000,
+    },
+  },
+})
+function Guard({ role }) {
+  const { user, loading, error, restore, logout } = useAuth()
+  const { pathname, search } = useLocation()
+  if (loading) return <Load />
+  if (error)
+    return (
+      <div className="center-page">
+        <Failure
+          retry={restore}
+          message="We couldn’t restore your session. Check your connection and try again."
+        />
+        <button className="text-btn" onClick={logout}>
+          Sign out
+        </button>
       </div>
-    </div>
-  );
-  if (!user) return <Navigate to="/login" replace />;
-  if (role && user.role !== role)
-    return <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />;
-  return children;
+    )
+  if (!user) return <Navigate replace to="/login" state={{ from: pathname + search }} />
+  if (user.role !== role) return <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />
+  return (
+    <Shell>
+      <Outlet />
+    </Shell>
+  )
 }
-
+function Router() {
+  const { pathname, hash } = useLocation()
+  useEffect(() => {
+    if (!hash) window.scrollTo({ top: 0, behavior: 'instant' })
+    else document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [pathname, hash])
+  return (
+    <Suspense fallback={<Load />}>
+      <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/login" element={<Account />} />
+        <Route path="/signup" element={<Account signupMode />} />
+        <Route path="/dashboard" element={<Guard role="student" />}>
+          <Route index element={<Dashboard />} />
+          <Route path="complaints" element={<Complaints />} />
+          <Route path="complaints/new" element={<NewComplaint />} />
+          <Route path="complaints/:id" element={<Detail />} />
+          <Route path="complaints/:id/edit" element={<Edit />} />
+          <Route path="profile" element={<Profile />} />
+        </Route>
+        <Route path="/admin" element={<Guard role="admin" />}>
+          <Route index element={<Admin />} />
+          <Route path="complaints" element={<Manage />} />
+          <Route path="complaints/:id" element={<Detail />} />
+          <Route path="analytics" element={<Analytics />} />
+          <Route path="heatmap" element={<Heatmap />} />
+          <Route path="users" element={<Users />} />
+          <Route path="boundary" element={<Boundary />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
+  )
+}
 export default function App() {
   return (
     <ErrorBoundary>
-      <AuthProvider>
+      <QueryClientProvider client={client}>
         <BrowserRouter>
-          <SocketProvider>
+          <AuthProvider>
             <Toaster
-              position="top-right"
+              position="top-center"
               toastOptions={{
-                className: 'text-sm font-medium',
-                duration: 4000,
-                style: { borderRadius: '12px', boxShadow: '0 4px 16px rgba(0,0,0,0.1)' },
+                duration: 3800,
+                style: {
+                  borderRadius: 14,
+                  fontSize: 14,
+                  color: 'var(--ink)',
+                  boxShadow: '0 6px 32px #30206122',
+                },
               }}
             />
-            <ConnectionStatus />
-            <Routes>
-              <Route path="/"       element={<LandingPage />} />
-              <Route path="/login"  element={<LoginPage />} />
-            <Route path="/signup" element={<SignupPage />} />
-
-            {/* Student */}
-            <Route path="/dashboard" element={
-              <ProtectedRoute role="student"><StudentLayout /></ProtectedRoute>
-            }>
-              <Route index element={<StudentDashboard />} />
-              <Route path="complaints"          element={<MyComplaints />} />
-              <Route path="complaints/new"      element={<NewComplaint />} />
-              <Route path="complaints/:id"      element={<ComplaintDetail />} />
-              <Route path="complaints/:id/edit" element={<EditComplaint />} />
-              <Route path="profile"             element={<ProfilePage />} />
-            </Route>
-
-            {/* Admin */}
-            <Route path="/admin" element={
-              <ProtectedRoute role="admin"><AdminLayout /></ProtectedRoute>
-            }>
-              <Route index element={<AdminDashboard />} />
-              <Route path="complaints"     element={<ManageComplaints />} />
-              <Route path="complaints/:id" element={<ComplaintDetail />} />
-              <Route path="analytics"      element={<AnalyticsPage />} />
-              <Route path="heatmap"        element={<HeatmapPage />} />
-              <Route path="users"          element={<UsersPage />} />
-              <Route path="boundary"       element={<BoundaryEditorPage />} />
-            </Route>
-
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-            </SocketProvider>
-          </BrowserRouter>
-        </AuthProvider>
-      </ErrorBoundary>
-    );
-  }
+            <Router />
+          </AuthProvider>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ErrorBoundary>
+  )
+}

@@ -1,77 +1,88 @@
-import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { StatusBadge, PriorityBadge } from './index';
+import { Link } from 'react-router-dom'
+import { ChevronRight, ArrowRight, Files, Clock3, Timer, CircleCheck, TriangleAlert } from 'lucide-react'
+import { CategoryIcon, StatusBadge, PriorityBadge, Metric, Empty } from './index'
+import { categoryLabel, formatDate } from '../../constants/complaints'
 
-const CATEGORY_ICONS = {
-  Electrical:'⚡', Plumbing:'🚿', WiFi:'📶', Hostel:'🏠',
-  Cleanliness:'🧹', Furniture:'🪑', Security:'🔒',
-  Classroom:'📚', Laboratory:'🔬', Other:'📌',
-};
-
-const CATEGORY_BG = {
-  Electrical:'bg-yellow-50', Plumbing:'bg-blue-50', WiFi:'bg-indigo-50',
-  Hostel:'bg-orange-50', Cleanliness:'bg-green-50', Furniture:'bg-slate-50',
-  Security:'bg-red-50', Classroom:'bg-purple-50', Laboratory:'bg-teal-50', Other:'bg-slate-50',
-};
-
-export default function ComplaintCard({ complaint, basePath = '/dashboard' }) {
-  const timeAgo = (date) => {
-    const diff = (Date.now() - new Date(date)) / 1000;
-    if (diff < 60)    return 'just now';
-    if (diff < 3600)  return `${Math.round(diff/60)}m ago`;
-    if (diff < 86400) return `${Math.round(diff/3600)}h ago`;
-    return `${Math.round(diff/86400)}d ago`;
-  };
-
+export function OverviewMetrics({ stats, admin }) {
+  const base = admin ? '/admin/complaints' : '/dashboard/complaints'
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
-      whileHover={{ y: -1 }}
+    <div className={'metrics' + (admin ? ' admin' : '')}>
+      <Metric to={base} icon={Files} label="Total complaints" value={stats.total} tone="purple" />
+      <Metric to={base + '?status=Pending'} icon={Clock3} label="Pending" value={stats.pending} tone="gold" />
+      <Metric
+        to={base + '?status=In%20Progress'}
+        icon={Timer}
+        label="In progress"
+        value={stats.inProgress}
+        tone="blue"
+      />
+      <Metric
+        to={base + '?status=Resolved'}
+        icon={CircleCheck}
+        label="Resolved"
+        value={stats.resolved}
+        percent={!admin && stats.total ? Math.round((stats.resolved / stats.total) * 100) : null}
+      />
+      {admin && <Metric icon={TriangleAlert} label="Open emergencies" value={stats.emergency} tone="red" />}
+    </div>
+  )
+}
+export function Subject({ item, admin }) {
+  return (
+    <span className="subject">
+      {item.imageUrl ? (
+        <img src={item.imageUrl} loading="lazy" alt="" />
+      ) : (
+        <CategoryIcon name={item.category} />
+      )}
+      <span>
+        <strong className="truncate-one">{item.title}</strong>
+        <small className="truncate-one">
+          {[categoryLabel(item.category), item.building, admin && item.submittedBy?.name]
+            .filter(Boolean)
+            .join(' · ')}
+        </small>
+      </span>
+    </span>
+  )
+}
+export default function ComplaintCard({ item, admin, listSearch }) {
+  return (
+    <Link
+      to={(admin ? '/admin' : '/dashboard') + '/complaints/' + item._id}
+      state={{ listSearch }}
+      className="complaint-row"
     >
-      <Link to={`${basePath}/complaints/${complaint._id}`}>
-        <div className="card-hover cursor-pointer group">
-          <div className="flex gap-4">
-            {/* Thumbnail or category icon */}
-            {complaint.imageUrl ? (
-              <img
-                src={complaint.imageUrl}
-                alt={complaint.title}
-                className="w-20 h-20 rounded-xl object-cover flex-shrink-0 ring-1 ring-slate-100"
-              />
-            ) : (
-              <div className={`w-20 h-20 rounded-xl flex items-center justify-center text-2xl flex-shrink-0 ${CATEGORY_BG[complaint.category] || 'bg-slate-50'}`}>
-                {CATEGORY_ICONS[complaint.category] || '📌'}
-              </div>
-            )}
-
-            <div className="flex-1 min-w-0">
-              <div className="flex items-start justify-between gap-2 mb-1.5">
-                <h3 className="font-semibold text-slate-800 text-sm line-clamp-1 group-hover:text-blue-600 transition-colors">
-                  {complaint.title}
-                </h3>
-                <div className="flex-shrink-0">
-                  <StatusBadge status={complaint.status} />
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-500 line-clamp-2 mb-3 leading-relaxed">
-                {complaint.description}
-              </p>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <PriorityBadge priority={complaint.priority} />
-                <span className="badge bg-slate-100 text-slate-500">{CATEGORY_ICONS[complaint.category]} {complaint.category}</span>
-                <span className="text-xs text-slate-400 flex items-center gap-1">
-                  <span>📍</span>{complaint.building}
-                </span>
-                <span className="text-xs text-slate-300 ml-auto">{timeAgo(complaint.createdAt)}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </Link>
-    </motion.div>
-  );
+      <Subject item={item} admin={admin} />
+      <div className="row-tags">
+        <StatusBadge status={item.status} />
+        <PriorityBadge priority={item.priority} />
+      </div>
+      <time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time>
+      <ChevronRight className="row-arrow" size={17} />
+    </Link>
+  )
+}
+export function Recent({ items, admin, title = 'Recent complaints', all = true }) {
+  return (
+    <section className="panel">
+      <div className="between section-title">
+        <h2>{title}</h2>
+        {all && (
+          <Link to={(admin ? '/admin' : '/dashboard') + '/complaints'} className="text-btn">
+            View all <ArrowRight />
+          </Link>
+        )}
+      </div>
+      {items.length ? (
+        items.map((item) => <ComplaintCard key={item._id} item={item} admin={admin} />)
+      ) : (
+        <Empty title="No complaints yet">
+          {admin
+            ? 'New reports will appear here.'
+            : 'When you report an issue, you can follow its progress here.'}
+        </Empty>
+      )}
+    </section>
+  )
 }

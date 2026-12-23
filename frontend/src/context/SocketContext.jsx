@@ -1,97 +1,52 @@
-import { createContext, useContext, useEffect, useState, useRef } from 'react';
-import { io } from 'socket.io-client';
-import { useAuth } from './AuthContext';
-import toast from 'react-hot-toast';
-import { API_ORIGIN } from '../services/api';
-
-const SocketContext = createContext(null);
-
+import { createContext, useContext, useState, useEffect } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { io } from 'socket.io-client'
+import toast from 'react-hot-toast'
+import { API_ORIGIN } from '../services/api'
+import { useAuth } from './AuthContext'
+const SocketContext = createContext(null)
 export function SocketProvider({ children }) {
-  const { user } = useAuth();
-  const [socket,          setSocket]          = useState(null);
-  const [connected,       setConnected]       = useState(false);
-  const [connectionError, setConnectionError] = useState(null);
-  const intentionalRef = useRef(false);
-  const isFirstConnectRef = useRef(true); // suppress toast on initial connect
-
+  const { user } = useAuth()
+  const client = useQueryClient()
+  const [status, setStatus] = useState('Connecting')
   useEffect(() => {
-    if (!user) {
-      intentionalRef.current = true;
-      if (socket) { socket.disconnect(); setSocket(null); }
-      setConnected(false);
-      setConnectionError(null);
-      isFirstConnectRef.current = true;
-      return;
-    }
-
-    intentionalRef.current = false;
-
-    const token = localStorage.getItem('cp_token');
-    const newSocket = io(API_ORIGIN || window.location.origin, {
-      auth: { token },
+    const socket = io(API_ORIGIN || window.location.origin, {
+      auth: { token: localStorage.getItem('cp_token') },
       transports: ['websocket', 'polling'],
-      reconnectionAttempts: 5,
+      tryAllTransports: true,
       reconnectionDelay: 2000,
-    });
-
-    newSocket.on('connect', () => {
-      setConnected(true);
-      setConnectionError(null);
-      // Only show reconnect toast — not the first connection
-      if (!isFirstConnectRef.current) {
-        toast.success('Reconnected to live updates', { duration: 2000, id: 'socket-reconnect' });
-      }
-      isFirstConnectRef.current = false;
-    });
-
-    newSocket.on('disconnect', () => {
-      setConnected(false);
-      if (!intentionalRef.current) {
-        setConnectionError('Live updates paused. Reconnecting…');
-      }
-    });
-
-    // Attach reconnect_failed to the Manager (socket.io) — not the socket itself
-    newSocket.io.on('reconnect_failed', () => {
-      setConnected(false);
-      if (!intentionalRef.current) {
-        setConnectionError('Could not reconnect. Please refresh the page.');
-        toast.error('Live updates unavailable. Refresh to retry.', { duration: 6000, id: 'socket-fail' });
-      }
-    });
-
-    newSocket.on('connect_error', (err) => {
-      console.warn('Socket connection error:', err.message);
-      setConnected(false);
-    });
-
-    newSocket.on('new_complaint', ({ complaint }) => {
-      toast.success(`📢 New complaint: "${complaint.title}"`, { duration: 5000 });
-    });
-
-    newSocket.on('status_update', ({ title, status }) => {
-      toast(`🔔 "${title}" → ${status}`, {
-        icon: status === 'Resolved' ? '✅' : '🔄', duration: 5000,
-      });
-    });
-
-    newSocket.on('priority_update', ({ title, priority }) => {
-      toast(`⚑ Priority for "${title}" → ${priority}`, { duration: 5000 });
-    });
-
-    setSocket(newSocket);
-
+    })
+    const refresh = () => {
+      for (const key of ['complaints', 'notifications'])
+        client.invalidateQueries({ queryKey: [key, user._id] })
+    }
+    let wasConnected = false
+    socket.on('connect', () => {
+      setStatus('Live')
+      if (wasConnected) refresh()
+      wasConnected = true
+    })
+    socket.on('disconnect', (reason) =>
+      setStatus(reason === 'io server disconnect' ? 'Session ended' : 'Reconnecting'),
+    )
+    socket.on('connect_error', () => setStatus('Offline'))
+    socket.on('status_update', ({ title, status }) => {
+      refresh()
+      toast(title + ' · ' + status)
+    })
+    socket.on('priority_update', ({ title, priority }) => {
+      refresh()
+      toast(title + ' · ' + priority + ' priority')
+    })
+    socket.on('new_complaint', ({ complaint }) => {
+      refresh()
+      toast('New complaint · ' + complaint.title)
+    })
     return () => {
-      newSocket.io.off('reconnect_failed');
-      newSocket.disconnect();
-    };
-  }, [user]);
-
-  return (
-    <SocketContext.Provider value={{ socket, connected, connectionError }}>
-      {children}
-    </SocketContext.Provider>
-  );
+      socket.off()
+      socket.disconnect()
+    }
+  }, [user._id, client])
+  return <SocketContext.Provider value={status}>{children}</SocketContext.Provider>
 }
-
-export const useSocket = () => useContext(SocketContext);
+export const useSocket = () => useContext(SocketContext)

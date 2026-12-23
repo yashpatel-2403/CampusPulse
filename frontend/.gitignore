@@ -2,3 +2,10 @@ node_modules/
 dist/
 .env
 .env.local
+test-results/
+playwright-report/
+.test-dist/
+.env.development
+tests
+docs
+playwright.config.js

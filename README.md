@@ -5,8 +5,6 @@ Students submit campus complaints with photos and GPS pins. Admins manage, track
 
 ---
 
-<<<<<<< HEAD
-=======
 ## 🚀 Quick Start (Local Development)
 
 ### Prerequisites
@@ -84,7 +82,6 @@ The seed script creates 1 admin, 10 students and 50 sample complaints. It refuse
 
 ---
 
->>>>>>> 6dda979 (Bugs And Issues Fixed)
 ## 🏗️ Project Structure
 
 ```
@@ -129,8 +126,6 @@ campus-pulse/
 
 ---
 
-<<<<<<< HEAD
-=======
 ## 🔑 Environment Variables Reference
 
 ### Backend (`backend/.env`)
@@ -155,7 +150,6 @@ campus-pulse/
 
 ---
 
->>>>>>> 6dda979 (Bugs And Issues Fixed)
 ## 🔒 Security Features
 
 - JWT authentication with 7-day expiry
